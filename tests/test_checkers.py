@@ -703,6 +703,21 @@ class CheckersTests(TestCase):
         print(errs)
         self.assertEqual(len(errs), 1)
 
+    def test_suspicious_anchors_anchor_only_branch_ok(self):
+        r = Regex.get_parse_tree(r"(^foo$|\Z)")
+        errs = []
+        check_suspicious_anchors(r, errs)
+        print(errs)
+        self.assertEqual(len(errs), 0)
+
+    def test_suspicious_anchors_anchor_only_branch_elsewhere(self):
+        # An anchor-only branch must not hide a real `^a|b$` in another alternation.
+        r = Regex.get_parse_tree(r"(^a|b$)|\Z")
+        errs = []
+        check_suspicious_anchors(r, errs)
+        print(errs)
+        self.assertEqual(len(errs), 1)
+
     def test_suspicious_whole_string_anchors(self):
         r = Regex.get_parse_tree(r"\Aa|b|c\Z")
         errs = []

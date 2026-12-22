@@ -304,6 +304,14 @@ def check_suspicious_anchors(reg, errs):
     msg = "Suspicious use of anchors in alternation"
 
     for rep in find_all_by_type(reg, Other.Alternation):
+        # A branch consisting of only an anchor, as in `(^foo$|\Z)`, is a
+        # deliberate "or at this boundary", not the `^a|b$` precedence mistake.
+        if any(
+            len(branch.children) == 1 and branch.children[0].type in Other.Anchor
+            for branch in rep.children
+        ):
+            continue
+
         first = rep
         while first.children:
             first = first.children[0]
