@@ -564,6 +564,28 @@ class CheckersTests(TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn(r"[.+(|\]\^]", errs[0][3])
 
+    def test_single_char_alternation_unneeded_escapes(self):
+        # The parser types escapes of characters that need none as Suspicious;
+        # they fold into the class without their backslash, except for the ones
+        # that mean something inside a class.
+        r = Regex.get_parse_tree(r"\[|\]|\(|\)|,|\:|\&")
+        errs = []
+        check_single_char_alternation(r, errs)
+        self.assertEqual(len(errs), 1)
+        self.assertIn(r"[\[\](),:&]", errs[0][3])
+        r = Regex.get_parse_tree(r"\:|\-")
+        errs = []
+        check_single_char_alternation(r, errs)
+        self.assertEqual(len(errs), 1)
+        self.assertIn(r"[:\-]", errs[0][3])
+
+    def test_single_char_alternation_ignores_letter_escapes(self):
+        # \a is a bell, not an unneeded escape of "a".
+        r = Regex.get_parse_tree(r"\a|b")
+        errs = []
+        check_single_char_alternation(r, errs)
+        self.assertEqual(errs, [])
+
     def test_single_char_alternation_nested_in_group(self):
         r = Regex.get_parse_tree(r"(a|b)c")
         errs = []

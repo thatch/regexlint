@@ -14,6 +14,7 @@
 
 import logging
 import re
+import string
 import sys
 
 from pygments.token import Other, Token
@@ -759,6 +760,10 @@ def _foldable_alternation_atom(atom):
         # Other.Literals rather than Other.Literal, but guard explicitly so the
         # safety does not depend on tokenizer internals.
         return atom.data not in ("]", "-", "^")
+    if atom.type in Other.Suspicious:
+        # An unneeded escape of a punctuation character, such as \: or \&.
+        data = atom.data
+        return len(data) == 2 and data[0] == "\\" and data[1] in string.punctuation
     return False
 
 
@@ -774,6 +779,8 @@ def _render_charclass_member(atom):
     dropping backslashes that become redundant there (e.g. ``\\.`` -> ``.``)."""
     data = atom.data
     if len(data) == 2 and data[0] == "\\" and data[1] in _CLASS_REDUNDANT_ESCAPE:
+        return data[1]
+    if atom.type in Other.Suspicious and data[1] not in "-]^\\":
         return data[1]
     return data
 
