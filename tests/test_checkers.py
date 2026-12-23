@@ -593,10 +593,15 @@ class CheckersTests(TestCase):
         return errs
 
     def test_unnecessary_escape_flagged(self):
-        for pat in (r"a\:b", r"x\/y", r"a\&", r"a\-b", r"[\:a]", r"\;", r"a\ b"):
+        for pat in (r"a\:b", r"x\/y", r"[\:a]", r"\;", r"\!\%\<\>\,\="):
+            errs = self._unnecessary_escapes(pat)
+            self.assertGreaterEqual(len(errs), 1, pat)
+            self.assertEqual({("134", logging.WARNING)}, {e[:2] for e in errs}, pat)
+        # Characters that matter in some contexts get their own message id.
+        for pat in (r"a\&", r"a\-b", r"a\~", r"a\ b", r"a\#"):
             errs = self._unnecessary_escapes(pat)
             self.assertEqual(len(errs), 1, pat)
-            self.assertEqual(("134", logging.WARNING), errs[0][:2], pat)
+            self.assertEqual(("135", logging.WARNING), errs[0][:2], pat)
         errs = self._unnecessary_escapes(r"x\/y\&")
         self.assertEqual([1, 4], [e[2] for e in errs])
         self.assertIn(r"\/", errs[0][3])

@@ -877,8 +877,13 @@ def check_redundant_noncapturing_group(reg, errs):
             errs.append((num, level, group.start or 0, msg))
 
 
+# Characters that are only special in some contexts: "-", "&" and "~" inside a
+# character class (ranges, set operations), "#" and whitespace in verbose mode.
+# Escaping them is often deliberate, so it is reported separately.
+_CONTEXT_DEPENDENT_ESCAPES = frozenset("-&~# ")
+
+
 def check_unnecessary_escape(reg, errs):
-    num = "134"
     level = logging.WARNING
     msg = "Unnecessary escape %s, the backslash can be dropped"
 
@@ -894,6 +899,7 @@ def check_unnecessary_escape(reg, errs):
         # Whitespace and comments are skipped in verbose mode unless escaped.
         if verbose and data[1] in " #":
             continue
+        num = "135" if data[1] in _CONTEXT_DEPENDENT_ESCAPES else "134"
         errs.append((num, level, atom.start or 0, msg % data))
 
 
