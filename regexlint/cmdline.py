@@ -60,6 +60,13 @@ def main(argv=None):
     )
     o.add_option("--only_func", help="Only run this checker func", default=None)
     o.add_option(
+        "--ignore",
+        help="Don't report these message ids, e.g. W129,W133 or 129 "
+        "(comma-separated, can be given more than once)",
+        default=[],
+        action="append",
+    )
+    o.add_option(
         "--regex",
         help="Check args as regexes instead of Pygments lexers",
         default=None,
@@ -77,10 +84,28 @@ def main(argv=None):
         o.error("need some arguments with modules/classes to check")
 
     min_level = getattr(logging, opts.min_level)
+    try:
+        opts.ignore = parse_ignore(opts.ignore)
+    except ValueError as e:
+        o.error(str(e))
     if opts.output_file:
         with open(opts.output_file, "w", encoding="utf-8") as output_stream:
             return _run_checks(opts, args, min_level, output_stream)
     return _run_checks(opts, args, min_level, sys.stdout)
+
+
+def parse_ignore(values):
+    """Turn the --ignore arguments into a set of message ids like "129"."""
+    ids = set()
+    for value in values:
+        for item in value.split(","):
+            item = item.strip()
+            # The severity letter is only a prefix of how the id is displayed.
+            num = item[1:] if item[:1].upper() in "EW" else item
+            if not num.isdigit():
+                raise ValueError("invalid message id for --ignore: %r" % item)
+            ids.add(num)
+    return frozenset(ids)
 
 
 def _run_checks(opts, args, min_level, output_stream):
@@ -96,7 +121,7 @@ def _run_checks(opts, args, min_level, output_stream):
 
     if opts.regex:
         for result in map_checks(
-            check_regex_map, [(i, min_level, StringIO()) for i in args]
+            check_regex_map, [(i, min_level, StringIO(), opts.ignore) for i in args]
         ):
             result.seek(0, 0)
             output_stream.write(result.read())
@@ -135,7 +160,7 @@ def _run_checks(opts, args, min_level, output_stream):
                     newdir = path.dirname(path.dirname(clsmodfile))
                     clsmodfile = path.join(newdir, path.basename(clsmodfile)[:-1])
                 lexers_to_check.append(
-                    (k, v, clsmodfile, min_level, opts.verbose, StringIO())
+                    (k, v, clsmodfile, min_level, opts.verbose, StringIO(), opts.ignore)
                 )
 
     has_any_errors = False
@@ -158,7 +183,7 @@ def check_regex_map(tup):
     return check_regex(*tup)
 
 
-def check_regex(regex_text, min_level, output_stream=sys.stdout):
+def check_regex(regex_text, min_level, output_stream=sys.stdout, ignore=frozenset()):
     has_errors = False
     reg = Regex.get_parse_tree(regex_text, 0)
     if ONLY_FUNC:
@@ -169,6 +194,7 @@ def check_regex(regex_text, min_level, output_stream=sys.stdout):
         # Special case for empty string, since it needs action.
         manual_check_for_empty_string_match(reg, errs, (regex_text, Token))
 
+    remove_error(errs, *ignore)
     errs.sort(key=lambda k: (k[1], k[0]))
     if errs:
         for num, severity, pos1, text in errs:
@@ -212,7 +238,13 @@ def func_closure(func):
 
 
 def check_lexer(
-    lexer_name, cls, mod_path, min_level, verbose, output_stream=sys.stdout
+    lexer_name,
+    cls,
+    mod_path,
+    min_level,
+    verbose,
+    output_stream=sys.stdout,
+    ignore=frozenset(),
 ):
     # print lexer_name
     # print cls().tokens
@@ -266,6 +298,7 @@ def check_lexer(
 
             if ignore_w123:
                 remove_error(errs, "123")
+            remove_error(errs, *ignore)
 
             if errs:
                 for num, severity, pos1, text in errs:

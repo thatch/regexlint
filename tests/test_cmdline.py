@@ -159,3 +159,42 @@ def test_serial_command(target, code, output, lexer_module, tmp_path):
         assert output in proc.stdout
     else:
         assert proc.stdout == output
+
+
+@pytest.mark.parametrize("ignore", ["105", "E105", "W129,E105", "e105"])
+def test_ignore_regex(ignore, capsys, serial_main):
+    assert serial_main(["--no_parallel", "--ignore", ignore, "--regex", "a|ab"]) is None
+    assert capsys.readouterr().out == "'a|ab' OK\n"
+
+
+def test_ignore_other_id_keeps_finding(capsys, serial_main):
+    serial_main(["--no_parallel", "--ignore", "W129", "--regex", "a|ab"])
+    assert "E105:" in capsys.readouterr().out
+
+
+def test_ignore_repeated(capsys, serial_main):
+    args = ["--no_parallel", "--ignore", "129", "--ignore", "105", "--regex", "a|ab"]
+    assert serial_main(args) is None
+    assert capsys.readouterr().out == "'a|ab' OK\n"
+
+
+def test_ignore_lexer(lexer_module, capsys, serial_main):
+    args = ["--no_parallel", "--ignore", "105", lexer_module + ":Broken"]
+    assert serial_main(args) is None
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("ignore", ["abc", "W", "129,", "12x"])
+def test_ignore_invalid(ignore, capsys, serial_main):
+    with pytest.raises(SystemExit) as exc:
+        serial_main(["--no_parallel", "--ignore", ignore, "--regex", "abc"])
+    assert exc.value.code == 2
+    assert "invalid message id for --ignore" in capsys.readouterr().err
+
+
+def test_parallel_ignore(lexer_module, capsys, monkeypatch):
+    pool = Mock()
+    pool.imap.side_effect = map
+    monkeypatch.setattr(cmdline.multiprocessing, "Pool", Mock(return_value=pool))
+    assert cmdline.main(["--ignore", "105", lexer_module + ":Broken"]) is None
+    assert capsys.readouterr().out == ""

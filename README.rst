@@ -31,6 +31,11 @@ Usage
         or
     python3 regexlint/cmdline.py pygments.lexers.web
 
+Individual messages can be turned off by id with ``--ignore``, which takes a
+comma-separated list and can be given more than once::
+
+    regexlint --ignore W129,W133 pygments.lexers
+
 
 Todo
 ====
