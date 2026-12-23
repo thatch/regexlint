@@ -877,6 +877,26 @@ def check_redundant_noncapturing_group(reg, errs):
             errs.append((num, level, group.start or 0, msg))
 
 
+def check_unnecessary_escape(reg, errs):
+    num = "134"
+    level = logging.WARNING
+    msg = "Unnecessary escape %s, the backslash can be dropped"
+
+    verbose = (reg.effective_flags or 0) & re.VERBOSE
+    for atom in find_all_by_type(reg, Other.Suspicious):
+        # \' and \" are needed in the Python string, not in the regex.
+        if atom.type in (Other.Suspicious.Squo, Other.Suspicious.Dquo):
+            continue
+        data = atom.data
+        # Escapes of letters (\r, \v, \a, ...) are not unnecessary.
+        if len(data) != 2 or data[0] != "\\" or data[1] not in string.punctuation + " ":
+            continue
+        # Whitespace and comments are skipped in verbose mode unless escaped.
+        if verbose and data[1] in " #":
+            continue
+        errs.append((num, level, atom.start or 0, msg % data))
+
+
 def manual_check_for_empty_string_match(reg, errs, raw_pat):
     # Skip the check in the following conditions:
     # * Rules that use a callback, since they're used for indentation

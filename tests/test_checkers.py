@@ -47,6 +47,7 @@ from regexlint.checkers import (
     check_single_character_classes,
     check_suspicious_anchors,
     check_unescaped_braces,
+    check_unnecessary_escape,
     groups_check_superfluous_capture,
     manual_check_for_empty_string_match,
     run_all_checkers,
@@ -585,6 +586,38 @@ class CheckersTests(TestCase):
         errs = []
         check_single_char_alternation(r, errs)
         self.assertEqual(errs, [])
+
+    def _unnecessary_escapes(self, pattern, flags=0):
+        errs = []
+        check_unnecessary_escape(Regex.get_parse_tree(pattern, flags), errs)
+        return errs
+
+    def test_unnecessary_escape_flagged(self):
+        for pat in (r"a\:b", r"x\/y", r"a\&", r"a\-b", r"[\:a]", r"\;", r"a\ b"):
+            errs = self._unnecessary_escapes(pat)
+            self.assertEqual(len(errs), 1, pat)
+            self.assertEqual(("134", logging.WARNING), errs[0][:2], pat)
+        errs = self._unnecessary_escapes(r"x\/y\&")
+        self.assertEqual([1, 4], [e[2] for e in errs])
+        self.assertIn(r"\/", errs[0][3])
+
+    def test_unnecessary_escape_needed_or_unrelated(self):
+        for pat in (
+            r"\.\(\)\[\]\{\}\|\*\+\?\^\$\\",  # metacharacters
+            r"[\-a]",  # the dash in a class
+            r"\r\n\t\a\v\f\0",  # real escapes
+            r"\'\"",  # needed for the Python string, not the regex
+            r"\d\w\s\b",
+        ):
+            self.assertEqual(self._unnecessary_escapes(pat), [], pat)
+
+    def test_unnecessary_escape_verbose(self):
+        # Whitespace and # are only literal in verbose mode when escaped.
+        self.assertEqual(self._unnecessary_escapes(r"a\ b\#c", re.VERBOSE), [])
+        self.assertEqual(self._unnecessary_escapes(r"(?x)a\ b\#c"), [])
+        self.assertEqual(len(self._unnecessary_escapes(r"a\ b\#c")), 2)
+        # Other escapes are still unnecessary in verbose mode.
+        self.assertEqual(len(self._unnecessary_escapes(r"a\:b", re.VERBOSE)), 1)
 
     def test_single_char_alternation_nested_in_group(self):
         r = Regex.get_parse_tree(r"(a|b)c")
