@@ -397,12 +397,65 @@ class CheckersTests(TestCase):
         self.assertEqual(("129", logging.WARNING, 0), errs[0][:3])
 
     def test_nested_quantifier_redos_plus_plus(self):
-        r = Regex.get_parse_tree(r"(a+)+")
+        r = Regex.get_parse_tree(r"(a+)+b")
         errs = []
         check_nested_quantifier_redos(r, errs)
         print(errs)
         self.assertEqual(len(errs), 1)
         self.assertEqual(("130", logging.WARNING, 0), errs[0][:3])
+
+    def test_nested_quantifier_redos_nothing_follows(self):
+        # The engine stops at the first way of matching a loop that ends the
+        # regex, so it cannot backtrack into it.
+        for pat in (
+            r"x(?:(a+|b)+)",
+            r"(a+|b)*",
+            r"(\d+|#|\w+)+",
+            r"(?=(a+|b)+)c",
+            r"(?:x(a+|b)+)*",
+            r"(?:x(a+|b)+){1,3}",
+        ):
+            r = Regex.get_parse_tree(pat)
+            errs = []
+            check_nested_quantifier_redos(r, errs)
+            self.assertEqual(errs, [], pat)
+
+    def test_nested_quantifier_redundant_when_nothing_follows(self):
+        # Nothing to backtrack for, but a group that only repeats a repetition
+        # is still a single quantifier written twice.
+        for pat in (
+            r"(a+)+",
+            r"(?:(a+))+",
+            r"(?:a|(b+)+)",
+            r"((a+)+|c)+",
+            r"(?=(a+)+)b",
+            r"(?!(a+)+)b",
+            r"(?<=(a+)+)b",
+        ):
+            r = Regex.get_parse_tree(pat)
+            errs = []
+            check_nested_quantifier_redos(r, errs)
+            self.assertEqual(len(errs), 1, pat)
+            self.assertEqual("130", errs[0][0], pat)
+            self.assertIn("Redundant nested quantifier", errs[0][3], pat)
+
+    def test_nested_quantifier_redos_something_follows(self):
+        for pat in (
+            r"(a+)+b",
+            r"(a+)+$",
+            r"(a+)+(?=b)",
+            r"(?=(a+)+b)c",
+            r"(?:(a+)+|c)d",
+            r"((a+)+b)+",
+            # The second iteration has to match after the first one.
+            r"(x(a+)+){2}",
+            r"(x(a+)+){2,}",
+        ):
+            r = Regex.get_parse_tree(pat)
+            errs = []
+            check_nested_quantifier_redos(r, errs)
+            self.assertEqual(len(errs), 1, pat)
+            self.assertEqual("130", errs[0][0], pat)
 
     def test_superfluous_capture_grouping_still_flagged(self):
         # Even when the group is needed for precedence, it should be
@@ -445,7 +498,7 @@ class CheckersTests(TestCase):
         self.assertEqual(len(errs), 0)
 
     def test_nested_quantifier_redos_star_variants(self):
-        for pat in (r"(a+)*", r"(?:a+)*", r"([ab]*)+", r"(a{1,})+", r"(.*)+"):
+        for pat in (r"(a+)*b", r"(?:a+)*b", r"([ab]*)+c", r"(a{1,})+b", r"(.*)+b"):
             r = Regex.get_parse_tree(pat)
             errs = []
             check_nested_quantifier_redos(r, errs)
@@ -454,7 +507,7 @@ class CheckersTests(TestCase):
             self.assertEqual("130", errs[0][0], pat)
 
     def test_nested_quantifier_redos_alternation_branch(self):
-        r = Regex.get_parse_tree(r"(a+|b)*")
+        r = Regex.get_parse_tree(r"(a+|b)*c")
         errs = []
         check_nested_quantifier_redos(r, errs)
         print(errs)
@@ -462,7 +515,7 @@ class CheckersTests(TestCase):
         self.assertEqual("130", errs[0][0])
 
     def test_nested_quantifier_redos_nested_group(self):
-        r = Regex.get_parse_tree(r"(?:(a+))+")
+        r = Regex.get_parse_tree(r"(?:(a+))+b")
         errs = []
         check_nested_quantifier_redos(r, errs)
         print(errs)

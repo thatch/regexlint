@@ -651,6 +651,22 @@ def _is_unbounded_repetition(node):
     return node.type is Other.Repetition.Curly and node.max is None
 
 
+def _single_body_node(group):
+    """The one node a group's body consists of, looking through nested
+    single-child groups as in (?:(a+))+, or None if there is more than one."""
+    children = group.children
+    while len(children) == 1 and children[0].type in _CONSUMING_GROUP:
+        children = children[0].children
+    return children[0] if len(children) == 1 else None
+
+
+def _body_is_single_repetition(group):
+    """True for the groups in (a+)+ and (?:a*)*, which a single quantifier can
+    replace."""
+    child = _single_body_node(group)
+    return child is not None and _is_unbounded_repetition(child)
+
+
 def _body_is_ambiguously_repeatable(group):
     """True when a group's whole body reduces to a single unbounded repetition
     (possibly through nested single-child groups, or via an alternation branch).
@@ -661,13 +677,9 @@ def _body_is_ambiguously_repeatable(group):
     part (e.g. ``ab+``) or single-character alternations (e.g. ``a|b``) are not
     ambiguous and are intentionally left alone to avoid false positives.
     """
-    children = group.children
-    # Unwrap chains of single-child groups, e.g. (?:(a+))+.
-    while len(children) == 1 and children[0].type in _CONSUMING_GROUP:
-        children = children[0].children
-    if len(children) != 1:
+    child = _single_body_node(group)
+    if child is None:
         return False
-    child = children[0]
     if _is_unbounded_repetition(child):
         return True
     if child.type is Other.Alternation:
@@ -679,10 +691,42 @@ def _body_is_ambiguously_repeatable(group):
     return False
 
 
+_LOOKAROUNDS = (
+    Other.Open.Lookahead,
+    Other.Open.NegativeLookahead,
+    Other.Open.Lookbehind,
+    Other.Open.NegativeLookbehind,
+)
+
+
+def _nothing_follows(node):
+    """True when nothing has to match after ``node``, so that the engine can stop
+    at the first way of matching it.
+
+    Backtracking into a loop is only needed when something after it fails; the
+    end of a lookaround body counts as the end, as the text after a lookaround
+    is never matched against its alternatives again.
+    """
+    while True:
+        parent = node.parent()
+        if parent is None:
+            return True
+        # Every branch of an alternation can be the last one.
+        if parent.type is not Other.Alternation and parent.children[-1] is not node:
+            return False
+        if parent.type in _LOOKAROUNDS:
+            return True
+        # A second mandatory iteration must still match after this one.
+        if parent.type is Other.Repetition.Curly and (parent.min or 0) > 1:
+            return False
+        node = parent
+
+
 def check_nested_quantifier_redos(reg, errs):
     num = "130"
     level = logging.WARNING
     msg = "Nested quantifier can cause catastrophic backtracking (ReDoS)"
+    redundant_msg = "Redundant nested quantifier, use a single quantifier"
 
     for rep in find_all_by_type(reg, Other.Repetition):
         if not _is_unbounded_repetition(rep):
@@ -692,7 +736,11 @@ def check_nested_quantifier_redos(reg, errs):
         atom = rep.children[0]
         if atom.type not in _CONSUMING_GROUP:
             continue
-        if _body_is_ambiguously_repeatable(atom):
+        if _nothing_follows(rep):
+            # Nothing to backtrack for, but (a+)+ is just a+.
+            if _body_is_single_repetition(atom):
+                errs.append((num, level, atom.start or 0, redundant_msg))
+        elif _body_is_ambiguously_repeatable(atom):
             errs.append((num, level, atom.start or 0, msg))
 
 
