@@ -47,6 +47,7 @@ from regexlint.checkers import (
     check_single_character_classes,
     check_suspicious_anchors,
     check_unescaped_braces,
+    check_unnecessary_escape,
     groups_check_superfluous_capture,
     manual_check_for_empty_string_match,
     run_all_checkers,
@@ -397,12 +398,65 @@ class CheckersTests(TestCase):
         self.assertEqual(("129", logging.WARNING, 0), errs[0][:3])
 
     def test_nested_quantifier_redos_plus_plus(self):
-        r = Regex.get_parse_tree(r"(a+)+")
+        r = Regex.get_parse_tree(r"(a+)+b")
         errs = []
         check_nested_quantifier_redos(r, errs)
         print(errs)
         self.assertEqual(len(errs), 1)
         self.assertEqual(("130", logging.WARNING, 0), errs[0][:3])
+
+    def test_nested_quantifier_redos_nothing_follows(self):
+        # The engine stops at the first way of matching a loop that ends the
+        # regex, so it cannot backtrack into it.
+        for pat in (
+            r"x(?:(a+|b)+)",
+            r"(a+|b)*",
+            r"(\d+|#|\w+)+",
+            r"(?=(a+|b)+)c",
+            r"(?:x(a+|b)+)*",
+            r"(?:x(a+|b)+){1,3}",
+        ):
+            r = Regex.get_parse_tree(pat)
+            errs = []
+            check_nested_quantifier_redos(r, errs)
+            self.assertEqual(errs, [], pat)
+
+    def test_nested_quantifier_redundant_when_nothing_follows(self):
+        # Nothing to backtrack for, but a group that only repeats a repetition
+        # is still a single quantifier written twice.
+        for pat in (
+            r"(a+)+",
+            r"(?:(a+))+",
+            r"(?:a|(b+)+)",
+            r"((a+)+|c)+",
+            r"(?=(a+)+)b",
+            r"(?!(a+)+)b",
+            r"(?<=(a+)+)b",
+        ):
+            r = Regex.get_parse_tree(pat)
+            errs = []
+            check_nested_quantifier_redos(r, errs)
+            self.assertEqual(len(errs), 1, pat)
+            self.assertEqual("130", errs[0][0], pat)
+            self.assertIn("Redundant nested quantifier", errs[0][3], pat)
+
+    def test_nested_quantifier_redos_something_follows(self):
+        for pat in (
+            r"(a+)+b",
+            r"(a+)+$",
+            r"(a+)+(?=b)",
+            r"(?=(a+)+b)c",
+            r"(?:(a+)+|c)d",
+            r"((a+)+b)+",
+            # The second iteration has to match after the first one.
+            r"(x(a+)+){2}",
+            r"(x(a+)+){2,}",
+        ):
+            r = Regex.get_parse_tree(pat)
+            errs = []
+            check_nested_quantifier_redos(r, errs)
+            self.assertEqual(len(errs), 1, pat)
+            self.assertEqual("130", errs[0][0], pat)
 
     def test_superfluous_capture_grouping_still_flagged(self):
         # Even when the group is needed for precedence, it should be
@@ -445,7 +499,7 @@ class CheckersTests(TestCase):
         self.assertEqual(len(errs), 0)
 
     def test_nested_quantifier_redos_star_variants(self):
-        for pat in (r"(a+)*", r"(?:a+)*", r"([ab]*)+", r"(a{1,})+", r"(.*)+"):
+        for pat in (r"(a+)*b", r"(?:a+)*b", r"([ab]*)+c", r"(a{1,})+b", r"(.*)+b"):
             r = Regex.get_parse_tree(pat)
             errs = []
             check_nested_quantifier_redos(r, errs)
@@ -454,7 +508,7 @@ class CheckersTests(TestCase):
             self.assertEqual("130", errs[0][0], pat)
 
     def test_nested_quantifier_redos_alternation_branch(self):
-        r = Regex.get_parse_tree(r"(a+|b)*")
+        r = Regex.get_parse_tree(r"(a+|b)*c")
         errs = []
         check_nested_quantifier_redos(r, errs)
         print(errs)
@@ -462,7 +516,7 @@ class CheckersTests(TestCase):
         self.assertEqual("130", errs[0][0])
 
     def test_nested_quantifier_redos_nested_group(self):
-        r = Regex.get_parse_tree(r"(?:(a+))+")
+        r = Regex.get_parse_tree(r"(?:(a+))+b")
         errs = []
         check_nested_quantifier_redos(r, errs)
         print(errs)
@@ -510,6 +564,65 @@ class CheckersTests(TestCase):
         check_single_char_alternation(r, errs)
         self.assertEqual(len(errs), 1)
         self.assertIn(r"[.+(|\]\^]", errs[0][3])
+
+    def test_single_char_alternation_unneeded_escapes(self):
+        # The parser types escapes of characters that need none as Suspicious;
+        # they fold into the class without their backslash, except for the ones
+        # that mean something inside a class.
+        r = Regex.get_parse_tree(r"\[|\]|\(|\)|,|\:|\&")
+        errs = []
+        check_single_char_alternation(r, errs)
+        self.assertEqual(len(errs), 1)
+        self.assertIn(r"[\[\](),:&]", errs[0][3])
+        r = Regex.get_parse_tree(r"\:|\-")
+        errs = []
+        check_single_char_alternation(r, errs)
+        self.assertEqual(len(errs), 1)
+        self.assertIn(r"[:\-]", errs[0][3])
+
+    def test_single_char_alternation_ignores_letter_escapes(self):
+        # \a is a bell, not an unneeded escape of "a".
+        r = Regex.get_parse_tree(r"\a|b")
+        errs = []
+        check_single_char_alternation(r, errs)
+        self.assertEqual(errs, [])
+
+    def _unnecessary_escapes(self, pattern, flags=0):
+        errs = []
+        check_unnecessary_escape(Regex.get_parse_tree(pattern, flags), errs)
+        return errs
+
+    def test_unnecessary_escape_flagged(self):
+        for pat in (r"a\:b", r"x\/y", r"[\:a]", r"\;", r"\!\%\<\>\,\="):
+            errs = self._unnecessary_escapes(pat)
+            self.assertGreaterEqual(len(errs), 1, pat)
+            self.assertEqual({("134", logging.WARNING)}, {e[:2] for e in errs}, pat)
+        # Characters that matter in some contexts get their own message id.
+        for pat in (r"a\&", r"a\-b", r"a\~", r"a\ b", r"a\#"):
+            errs = self._unnecessary_escapes(pat)
+            self.assertEqual(len(errs), 1, pat)
+            self.assertEqual(("135", logging.WARNING), errs[0][:2], pat)
+        errs = self._unnecessary_escapes(r"x\/y\&")
+        self.assertEqual([1, 4], [e[2] for e in errs])
+        self.assertIn(r"\/", errs[0][3])
+
+    def test_unnecessary_escape_needed_or_unrelated(self):
+        for pat in (
+            r"\.\(\)\[\]\{\}\|\*\+\?\^\$\\",  # metacharacters
+            r"[\-a]",  # the dash in a class
+            r"\r\n\t\a\v\f\0",  # real escapes
+            r"\'\"",  # needed for the Python string, not the regex
+            r"\d\w\s\b",
+        ):
+            self.assertEqual(self._unnecessary_escapes(pat), [], pat)
+
+    def test_unnecessary_escape_verbose(self):
+        # Whitespace and # are only literal in verbose mode when escaped.
+        self.assertEqual(self._unnecessary_escapes(r"a\ b\#c", re.VERBOSE), [])
+        self.assertEqual(self._unnecessary_escapes(r"(?x)a\ b\#c"), [])
+        self.assertEqual(len(self._unnecessary_escapes(r"a\ b\#c")), 2)
+        # Other escapes are still unnecessary in verbose mode.
+        self.assertEqual(len(self._unnecessary_escapes(r"a\:b", re.VERBOSE)), 1)
 
     def test_single_char_alternation_nested_in_group(self):
         r = Regex.get_parse_tree(r"(a|b)c")
@@ -698,6 +811,21 @@ class CheckersTests(TestCase):
 
     def test_suspicious_anchors(self):
         r = Regex.get_parse_tree(r"^a|b$")
+        errs = []
+        check_suspicious_anchors(r, errs)
+        print(errs)
+        self.assertEqual(len(errs), 1)
+
+    def test_suspicious_anchors_anchor_only_branch_ok(self):
+        r = Regex.get_parse_tree(r"(^foo$|\Z)")
+        errs = []
+        check_suspicious_anchors(r, errs)
+        print(errs)
+        self.assertEqual(len(errs), 0)
+
+    def test_suspicious_anchors_anchor_only_branch_elsewhere(self):
+        # An anchor-only branch must not hide a real `^a|b$` in another alternation.
+        r = Regex.get_parse_tree(r"(^a|b$)|\Z")
         errs = []
         check_suspicious_anchors(r, errs)
         print(errs)
